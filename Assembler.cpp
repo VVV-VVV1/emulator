@@ -218,6 +218,12 @@ std::vector<AssembledWord> Assembler::assembleFile(
     std::string line;
 
     while (std::getline(file, line)) {
+        // Удаляем комментарий, начиная с символа ;
+        size_t commentPos = line.find(';');
+
+        if (commentPos != std::string::npos) {
+            line = line.substr(0, commentPos);
+        }
         instructions.push_back(line);
     }
 

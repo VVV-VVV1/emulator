@@ -8,6 +8,30 @@
 #include "CPU.h"
 #include "Assembler.h"
 
+void printStack(const CPU& cpu) {
+    std::cout << "\n========== REGISTER STACK ==========\n";
+    std::cout << "SP = " << cpu.getSP() << "\n\n";
+
+    for (int i = 0; i < 16; ++i) {
+        std::cout << "R" << i << " | ";
+
+        if (i < cpu.getSP()) {
+            std::cout << cpu.getStackAt(i);
+
+            if (i == 0) {
+                std::cout << "  <- TOP";
+            }
+        } else {
+            std::cout << "EMPTY";
+        }
+
+        std::cout << "\n";
+    }
+
+    std::cout << "====================================\n";
+}
+
+
 int main() {
     CPU cpu;
     Assembler assembler;
@@ -101,6 +125,9 @@ int main() {
                     uint16_t pcBefore = cpu.getPC();
 
                     cpu.step();
+
+                    printStack(cpu);
+
 
                     std::cout << "Instruction executed\n";
                     std::cout << "Previous PC: " << pcBefore << '\n';
