@@ -12,12 +12,15 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QTableWidget>
+#include <QTableView>
+#include <QAbstractTableModel>
 #include <QHeaderView>
 #include <QAbstractItemView>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QSpinBox>
 #include <QColor>
+#include <QBrush>
 #include <QStatusBar>
 #include <QString>
 
@@ -26,7 +29,13 @@
 #include <cstdint>
 #include <exception>
 
-QString decodeInstruction(uint16_t instruction) {
+
+// ============================================
+// ДЕКОДИРОВАНИЕ МАШИННОЙ КОМАНДЫ
+// ============================================
+
+QString decodeInstruction(uint16_t instruction)
+{
     if (instruction & 0x8000) {
         return QString("PUSH %1").arg(instruction & 0x7FFF);
     }
@@ -46,7 +55,143 @@ QString decodeInstruction(uint16_t instruction) {
     }
 }
 
-int main(int argc, char *argv[]) {
+
+// ============================================
+// МОДЕЛЬ ОПЕРАТИВНОЙ ПАМЯТИ
+// ============================================
+
+class MemoryTableModel : public QAbstractTableModel
+{
+private:
+    CPU& cpu;
+
+public:
+    explicit MemoryTableModel(
+        CPU& processor,
+        QObject* parent = nullptr
+    )
+        : QAbstractTableModel(parent),
+          cpu(processor)
+    {
+    }
+
+    // Количество строк соответствует размеру памяти
+    int rowCount(
+        const QModelIndex& parent = QModelIndex()
+    ) const override
+    {
+        if (parent.isValid()) {
+            return 0;
+        }
+
+        return 65536;
+    }
+
+    // Два столбца: адрес и значение
+    int columnCount(
+        const QModelIndex& parent = QModelIndex()
+    ) const override
+    {
+        if (parent.isValid()) {
+            return 0;
+        }
+
+        return 2;
+    }
+
+    // Получение данных непосредственно из памяти CPU
+    QVariant data(
+        const QModelIndex& index,
+        int role = Qt::DisplayRole
+    ) const override
+    {
+        if (!index.isValid()) {
+            return QVariant();
+        }
+
+        if (index.row() < 0 || index.row() >= 65536) {
+            return QVariant();
+        }
+
+        uint16_t address =
+            static_cast<uint16_t>(index.row());
+
+        // Отображение адреса и значения
+        if (role == Qt::DisplayRole) {
+
+            if (index.column() == 0) {
+                return QString("0x") +
+                       QString("%1")
+                           .arg(address, 4, 16, QChar('0'))
+                           .toUpper();
+            }
+
+            if (index.column() == 1) {
+                return QString::number(cpu.readWord(address));
+            }
+        }
+
+        // Выделение адреса следующей команды
+        if (role == Qt::BackgroundRole) {
+            if (address == cpu.getPC()) {
+                return QBrush(QColor(200, 220, 255));
+            }
+        }
+
+        // Цвет текста выделенной строки
+        if (role == Qt::ForegroundRole) {
+            if (address == cpu.getPC()) {
+                return QBrush(Qt::black);
+            }
+        }
+
+        // Выравнивание текста по центру
+        if (role == Qt::TextAlignmentRole) {
+            return static_cast<int>(Qt::AlignCenter);
+        }
+
+        return QVariant();
+    }
+
+    // Названия столбцов
+    QVariant headerData(
+        int section,
+        Qt::Orientation orientation,
+        int role = Qt::DisplayRole
+    ) const override
+    {
+        if (role == Qt::DisplayRole &&
+            orientation == Qt::Horizontal) {
+
+            if (section == 0) {
+                return "Address";
+            }
+
+            if (section == 1) {
+                return "Value";
+            }
+        }
+
+        return QVariant();
+    }
+
+    // Обновление отображаемых данных
+    void refresh()
+    {
+        emit dataChanged(
+            index(0, 0),
+            index(65535, 1)
+        );
+    }
+};
+
+
+// ============================================
+// ГЛАВНАЯ ФУНКЦИЯ
+// ============================================
+
+int main(int argc, char* argv[])
+{
     QApplication app(argc, argv);
 
     CPU cpu;
@@ -54,23 +199,32 @@ int main(int argc, char *argv[]) {
 
     bool programLoaded = false;
 
+    // Количество выполненных инструкций
+    uint64_t executedSteps = 0;
+
+    // Сохранение исходного состояния программы
+    // для последующего сброса
     std::vector<std::pair<uint16_t, uint16_t>> loadedProgram;
 
     QMainWindow window;
+
     window.setWindowTitle("CPU Emulator - Variant 16");
-    window.resize(1100, 750);
+    window.resize(1200, 800);
 
-    auto *centralWidget = new QWidget(&window);
-    auto *mainLayout = new QVBoxLayout(centralWidget);
+    auto* centralWidget = new QWidget(&window);
+    auto* mainLayout = new QVBoxLayout(centralWidget);
 
-    // ================= CONTROL PANEL =================
 
-    auto *controlLayout = new QHBoxLayout();
+    // ========================================
+    // ПАНЕЛЬ УПРАВЛЕНИЯ
+    // ========================================
 
-    auto *loadButton = new QPushButton("Load program");
-    auto *stepButton = new QPushButton("Step");
-    auto *runButton = new QPushButton("Run");
-    auto *resetButton = new QPushButton("Reset");
+    auto* controlLayout = new QHBoxLayout();
+
+    auto* loadButton = new QPushButton("Load program");
+    auto* stepButton = new QPushButton("Step");
+    auto* runButton = new QPushButton("Run");
+    auto* resetButton = new QPushButton("Reset");
 
     stepButton->setEnabled(false);
     runButton->setEnabled(false);
@@ -84,43 +238,53 @@ int main(int argc, char *argv[]) {
 
     mainLayout->addLayout(controlLayout);
 
-    // ================= MAIN CONTENT =================
 
-    auto *contentLayout = new QHBoxLayout();
+    // ========================================
+    // ОСНОВНАЯ ОБЛАСТЬ ИНТЕРФЕЙСА
+    // ========================================
 
-    // ================= CPU REGISTERS =================
+    auto* contentLayout = new QHBoxLayout();
+    auto* leftLayout = new QVBoxLayout();
 
-    auto *leftLayout = new QVBoxLayout();
 
-    auto *registerGroup = new QGroupBox("CPU Registers");
-    auto *registerLayout = new QFormLayout(registerGroup);
+    // ========================================
+    // РЕГИСТРЫ ПРОЦЕССОРА
+    // ========================================
 
-    auto *pcLabel = new QLabel("0");
-    auto *irLabel = new QLabel("0");
-    auto *spLabel = new QLabel("0");
-    auto *flagsLabel = new QLabel("0");
-    auto *haltedLabel = new QLabel("No");
+    auto* registerGroup = new QGroupBox("CPU Registers");
+    auto* registerLayout = new QFormLayout(registerGroup);
+
+    auto* pcLabel = new QLabel("0");
+    auto* irLabel = new QLabel("0");
+    auto* spLabel = new QLabel("0");
+    auto* flagsLabel = new QLabel("0");
+    auto* haltedLabel = new QLabel("No");
+    auto* stepsLabel = new QLabel("0");
 
     registerLayout->addRow("PC:", pcLabel);
     registerLayout->addRow("IR:", irLabel);
     registerLayout->addRow("SP:", spLabel);
     registerLayout->addRow("FLAGS:", flagsLabel);
     registerLayout->addRow("Halted:", haltedLabel);
+    registerLayout->addRow("Executed steps:", stepsLabel);
 
     leftLayout->addWidget(registerGroup);
 
-    // ================= CURRENT INSTRUCTION =================
 
-    auto *instructionGroup =
-        new QGroupBox("Current Instruction");
+    // ========================================
+    // ВЫПОЛНЕННАЯ МАШИННАЯ КОМАНДА
+    // ========================================
 
-    auto *instructionLayout =
+    auto* instructionGroup =
+        new QGroupBox("Last Executed Instruction (IR)");
+
+    auto* instructionLayout =
         new QFormLayout(instructionGroup);
 
-    auto *machineCodeLabel = new QLabel("-");
-    auto *assemblyLabel = new QLabel("-");
-    auto *opcodeLabel = new QLabel("-");
-    auto *operandLabel = new QLabel("-");
+    auto* machineCodeLabel = new QLabel("-");
+    auto* assemblyLabel = new QLabel("-");
+    auto* opcodeLabel = new QLabel("-");
+    auto* operandLabel = new QLabel("-");
 
     instructionLayout->addRow(
         "Machine code:", machineCodeLabel
@@ -140,42 +304,62 @@ int main(int argc, char *argv[]) {
 
     leftLayout->addWidget(instructionGroup);
 
-    // ================= MEMORY VIEWER =================
 
-    auto *memoryGroup = new QGroupBox("Memory Viewer");
-    auto *memoryLayout = new QVBoxLayout(memoryGroup);
+    // ========================================
+    // ПРОСМОТР ОПЕРАТИВНОЙ ПАМЯТИ
+    // ========================================
 
-    auto *memoryControls = new QHBoxLayout();
+    auto* memoryGroup = new QGroupBox("Memory Viewer");
+    auto* memoryLayout = new QVBoxLayout(memoryGroup);
+    auto* memoryControls = new QHBoxLayout();
 
-    auto *addressSpin = new QSpinBox();
+    // Поле быстрого перехода к адресу
+    auto* addressSpin = new QSpinBox();
+
     addressSpin->setRange(0, 65535);
     addressSpin->setValue(2048);
     addressSpin->setPrefix("Address: ");
 
-    auto *countSpin = new QSpinBox();
-    countSpin->setRange(1, 256);
-    countSpin->setValue(8);
-    countSpin->setPrefix("Cells: ");
+    auto* goToAddressButton =
+        new QPushButton("Go to address");
 
-    auto *refreshMemoryButton =
-        new QPushButton("Refresh memory");
+    auto* goToPCButton =
+        new QPushButton("Go to PC");
+
+    auto* refreshMemoryButton =
+        new QPushButton("Refresh");
 
     memoryControls->addWidget(addressSpin);
-    memoryControls->addWidget(countSpin);
+    memoryControls->addWidget(goToAddressButton);
+    memoryControls->addWidget(goToPCButton);
     memoryControls->addWidget(refreshMemoryButton);
 
     memoryLayout->addLayout(memoryControls);
 
-    auto *memoryTable = new QTableWidget(0, 2);
+    // Информация о размере оперативной памяти
+    auto* memoryInfoLabel =
+        new QLabel("Memory: 65536 words | 128 KiB");
 
-    memoryTable->setHorizontalHeaderLabels({
-        "Address", "Value"
-    });
+    memoryLayout->addWidget(memoryInfoLabel);
+
+    // Создаём таблицу и подключаем модель памяти
+    auto* memoryTable = new QTableView();
+
+    auto* memoryModel =
+        new MemoryTableModel(cpu, memoryTable);
+
+    memoryTable->setModel(memoryModel);
 
     memoryTable->horizontalHeader()
         ->setSectionResizeMode(QHeaderView::Stretch);
 
     memoryTable->verticalHeader()->setVisible(false);
+
+    memoryTable->verticalHeader()
+        ->setSectionResizeMode(QHeaderView::Fixed);
+
+    memoryTable->verticalHeader()
+        ->setDefaultSectionSize(25);
 
     memoryTable->setEditTriggers(
         QAbstractItemView::NoEditTriggers
@@ -185,20 +369,34 @@ int main(int argc, char *argv[]) {
         QAbstractItemView::NoSelection
     );
 
+    // Вертикальная прокрутка по всей памяти
+    memoryTable->setVerticalScrollBarPolicy(
+        Qt::ScrollBarAlwaysOn
+    );
+
+    memoryTable->setVerticalScrollMode(
+        QAbstractItemView::ScrollPerItem
+    );
+
+    memoryTable->setAlternatingRowColors(true);
+
     memoryLayout->addWidget(memoryTable);
 
     leftLayout->addWidget(memoryGroup, 1);
 
-    // ================= REGISTER STACK =================
 
-    auto *stackGroup = new QGroupBox("Register Stack");
-    auto *stackLayout = new QVBoxLayout(stackGroup);
+    // ========================================
+    // РЕГИСТРОВЫЙ СТЕК
+    // ========================================
 
-    auto *stackTable = new QTableWidget(16, 2);
+    auto* stackGroup = new QGroupBox("Register Stack");
+    auto* stackLayout = new QVBoxLayout(stackGroup);
 
-    stackTable->setHorizontalHeaderLabels({
-        "Register", "Value"
-    });
+    auto* stackTable = new QTableWidget(16, 2);
+
+    stackTable->setHorizontalHeaderLabels(
+        {"Register", "Value"}
+    );
 
     stackTable->horizontalHeader()
         ->setSectionResizeMode(QHeaderView::Stretch);
@@ -213,69 +411,78 @@ int main(int argc, char *argv[]) {
         QAbstractItemView::NoSelection
     );
 
+    // Создание 16 регистров стека
     for (int i = 0; i < 16; ++i) {
+
         stackTable->setItem(
-            i, 0,
+            i,
+            0,
             new QTableWidgetItem(
                 QString("R%1").arg(i)
             )
         );
 
         stackTable->setItem(
-            i, 1,
+            i,
+            1,
             new QTableWidgetItem("EMPTY")
         );
     }
 
     stackLayout->addWidget(stackTable);
 
-    contentLayout->addLayout(leftLayout, 1);
-    contentLayout->addWidget(stackGroup, 1);
+    // Область памяти занимает больше места,
+    // чем область регистрового стека
+    contentLayout->addLayout(leftLayout, 3);
+    contentLayout->addWidget(stackGroup, 2);
 
     mainLayout->addLayout(contentLayout, 1);
 
-    // ================= UPDATE MEMORY =================
 
-    auto updateMemoryView = [&]() {
-        int start = addressSpin->value();
-        int count = countSpin->value();
+    // ========================================
+    // ПЕРЕХОД К АДРЕСУ ПАМЯТИ
+    // ========================================
 
-        if (count > 65536 - start) {
-            count = 65536 - start;
-        }
+    auto goToAddress = [&](int address) {
 
-        memoryTable->setRowCount(count);
+        QModelIndex target =
+            memoryModel->index(address, 0);
 
-        for (int i = 0; i < count; ++i) {
-            uint16_t address =
-                static_cast<uint16_t>(start + i);
-
-            QString addressText =
-                QString("0x%1")
-                    .arg(address, 4, 16, QChar('0'))
-                    .toUpper();
-
-            QString valueText =
-                QString::number(cpu.readWord(address));
-
-            memoryTable->setItem(
-                i, 0,
-                new QTableWidgetItem(addressText)
-            );
-
-            memoryTable->setItem(
-                i, 1,
-                new QTableWidgetItem(valueText)
-            );
-        }
+        memoryTable->scrollTo(
+            target,
+            QAbstractItemView::PositionAtTop
+        );
     };
 
-    // ================= UPDATE CPU =================
+
+    // ========================================
+    // ОБНОВЛЕНИЕ ПАМЯТИ
+    // ========================================
+
+    auto updateMemoryView = [&]() {
+
+        memoryModel->refresh();
+    };
+
+
+    // ========================================
+    // ОБНОВЛЕНИЕ СОСТОЯНИЯ ПРОЦЕССОРА
+    // ========================================
 
     auto updateCPUView = [&]() {
-        pcLabel->setText(QString::number(cpu.getPC()));
-        irLabel->setText(QString::number(cpu.getIR()));
-        spLabel->setText(QString::number(cpu.getSP()));
+
+        // Обновление регистров процессора
+        pcLabel->setText(
+            QString::number(cpu.getPC())
+        );
+
+        irLabel->setText(
+            QString::number(cpu.getIR())
+        );
+
+        spLabel->setText(
+            QString::number(cpu.getSP())
+        );
 
         flagsLabel->setText(
             QString::number(cpu.getFLAGS())
@@ -285,40 +492,61 @@ int main(int argc, char *argv[]) {
             cpu.isHalted() ? "Yes" : "No"
         );
 
-        // Register stack
+        stepsLabel->setText(
+            QString::number(
+                static_cast<qulonglong>(executedSteps)
+            )
+        );
+
+
+        // Обновление регистрового стека
         for (int i = 0; i < 16; ++i) {
-            auto *item = stackTable->item(i, 1);
+
+            auto* item = stackTable->item(i, 1);
 
             if (i < cpu.getSP()) {
+
                 item->setText(
                     QString::number(cpu.getStackAt(i))
                 );
+
             } else {
+
                 item->setText("EMPTY");
             }
 
+            // Выделение вершины стека
             if (i == 0 && cpu.getSP() > 0) {
+
                 item->setBackground(
                     QColor(200, 255, 200)
                 );
+
+                item->setForeground(Qt::black);
+
             } else {
-                item->setBackground(
-                    QColor(Qt::white)
-                );
+
+                item->setBackground(QBrush());
+                item->setForeground(QBrush());
             }
         }
 
-        // Instruction register
-        if (!programLoaded) {
+
+        // Отображение последней выполненной команды
+        if (!programLoaded || executedSteps == 0) {
+
             machineCodeLabel->setText("-");
-            assemblyLabel->setText("-");
+            assemblyLabel->setText("Not executed");
             opcodeLabel->setText("-");
             operandLabel->setText("-");
+
         } else {
+
             uint16_t instruction = cpu.getIR();
 
             machineCodeLabel->setText(
-                QString("0x%1")
+                QString("0x") +
+                QString("%1")
                     .arg(instruction, 4, 16, QChar('0'))
                     .toUpper()
             );
@@ -329,6 +557,7 @@ int main(int argc, char *argv[]) {
             assemblyLabel->setText(assembly);
 
             if (instruction & 0x8000) {
+
                 opcodeLabel->setText("PUSH");
 
                 operandLabel->setText(
@@ -336,21 +565,28 @@ int main(int argc, char *argv[]) {
                         instruction & 0x7FFF
                     )
                 );
+
             } else {
+
                 opcodeLabel->setText(assembly);
                 operandLabel->setText("-");
             }
         }
 
+        // Обновление содержимого памяти
         updateMemoryView();
     };
 
-    // ================= LOAD PROGRAM =================
+
+    // ========================================
+    // ЗАГРУЗКА ПРОГРАММЫ
+    // ========================================
 
     QObject::connect(
         loadButton,
         &QPushButton::clicked,
         [&]() {
+
             QString filename =
                 QFileDialog::getOpenFileName(
                     &window,
@@ -364,14 +600,20 @@ int main(int argc, char *argv[]) {
             }
 
             try {
-                auto words = assembler.assembleFile(
-                    filename.toStdString()
-                );
+
+                auto words =
+                    assembler.assembleFile(
+                        filename.toStdString()
+                    );
 
                 cpu.reset();
-                loadedProgram.clear();
 
+                loadedProgram.clear();
+                executedSteps = 0;
+
+                // Загрузка машинных слов в память
                 for (const auto& word : words) {
+
                     loadedProgram.emplace_back(
                         word.address,
                         word.value
@@ -391,6 +633,10 @@ int main(int argc, char *argv[]) {
 
                 updateCPUView();
 
+                // Переход к области данных
+                addressSpin->setValue(2048);
+                goToAddress(2048);
+
                 window.statusBar()->showMessage(
                     "Program loaded: " + filename
                 );
@@ -403,6 +649,7 @@ int main(int argc, char *argv[]) {
                 );
 
             } catch (const std::exception& e) {
+
                 QMessageBox::critical(
                     &window,
                     "Loading error",
@@ -412,22 +659,83 @@ int main(int argc, char *argv[]) {
         }
     );
 
-    // ================= STEP =================
+
+    // ========================================
+    // ПОШАГОВОЕ ВЫПОЛНЕНИЕ
+    // ========================================
 
     QObject::connect(
         stepButton,
         &QPushButton::clicked,
         [&]() {
+
             if (!programLoaded || cpu.isHalted()) {
                 return;
             }
 
             try {
+
                 cpu.step();
+
+                ++executedSteps;
 
                 updateCPUView();
 
                 if (cpu.isHalted()) {
+
+                    stepButton->setEnabled(false);
+                    runButton->setEnabled(false);
+
+                    window.statusBar()->showMessage(
+                        "Program halted"
+                    );
+
+                } else {
+
+                    window.statusBar()->showMessage(
+                        "Instruction executed"
+                    );
+                }
+
+            } catch (const std::exception& e) {
+
+                updateCPUView();
+
+                stepButton->setEnabled(false);
+                runButton->setEnabled(false);
+
+                QMessageBox::critical(
+                    &window,
+                    "Execution error",
+                    e.what()
+                );
+            }
+        }
+    );
+
+
+    // ========================================
+    // ВЫПОЛНЕНИЕ ВСЕЙ ПРОГРАММЫ
+    // ========================================
+
+    QObject::connect(
+        runButton,
+        &QPushButton::clicked,
+        [&]() {
+
+            if (!programLoaded || cpu.isHalted()) {
+                return;
+            }
+
+            try {
+
+                // Выполнение программы и подсчёт команд
+                executedSteps += cpu.run();
+
+                updateCPUView();
+
+                if (cpu.isHalted()) {
+
                     stepButton->setEnabled(false);
                     runButton->setEnabled(false);
 
@@ -436,53 +744,30 @@ int main(int argc, char *argv[]) {
                     );
                 }
 
-            } catch (const std::exception& e) {
-                stepButton->setEnabled(false);
-                runButton->setEnabled(false);
-
-                QMessageBox::critical(
-                    &window,
-                    "Execution error",
-                    e.what()
-                );
-            }
-        }
-    );
-
-    // ================= RUN =================
-
-    QObject::connect(
-        runButton,
-        &QPushButton::clicked,
-        [&]() {
-            if (!programLoaded || cpu.isHalted()) {
-                return;
-            }
-
-            try {
-                cpu.run();
-
-                updateCPUView();
-
-                if (cpu.isHalted()) {
-                    stepButton->setEnabled(false);
-                    runButton->setEnabled(false);
-                }
-
                 QMessageBox::information(
                     &window,
                     "Execution finished",
+
                     QString(
                         "PC: %1\n"
                         "SP: %2\n"
-                        "Halted: %3"
+                        "Executed steps: %3\n"
+                        "Halted: %4"
                     )
-                        .arg(cpu.getPC())
-                        .arg(cpu.getSP())
-                        .arg(cpu.isHalted() ? "Yes" : "No")
+                    .arg(cpu.getPC())
+                    .arg(cpu.getSP())
+                    .arg(
+                        static_cast<qulonglong>(
+                            executedSteps
+                        )
+                    )
+                    .arg(
+                        cpu.isHalted() ? "Yes" : "No"
+                    )
                 );
 
             } catch (const std::exception& e) {
+
                 updateCPUView();
 
                 stepButton->setEnabled(false);
@@ -497,21 +782,30 @@ int main(int argc, char *argv[]) {
         }
     );
 
-    // ================= RESET =================
+
+    // ========================================
+    // СБРОС ПРОЦЕССОРА
+    // ========================================
 
     QObject::connect(
         resetButton,
         &QPushButton::clicked,
         [&]() {
+
             if (!programLoaded) {
                 return;
             }
 
             try {
+
                 cpu.reset();
 
-                for (const auto& [address, value] :
-                     loadedProgram) {
+                executedSteps = 0;
+
+                // Восстановление исходных данных программы
+                for (const auto& [address, value]
+                     : loadedProgram) {
+
                     cpu.loadWord(address, value);
                 }
 
@@ -525,6 +819,7 @@ int main(int argc, char *argv[]) {
                 );
 
             } catch (const std::exception& e) {
+
                 QMessageBox::critical(
                     &window,
                     "Reset error",
@@ -534,33 +829,56 @@ int main(int argc, char *argv[]) {
         }
     );
 
-    // ================= MEMORY REFRESH =================
 
+    // ========================================
+    // КНОПКИ УПРАВЛЕНИЯ ПРОСМОТРОМ ПАМЯТИ
+    // ========================================
+
+    // Переход к введённому адресу
+    QObject::connect(
+        goToAddressButton,
+        &QPushButton::clicked,
+        [&]() {
+
+            goToAddress(addressSpin->value());
+        }
+    );
+
+    // Переход к адресу следующей команды
+    QObject::connect(
+        goToPCButton,
+        &QPushButton::clicked,
+        [&]() {
+
+            int address = cpu.getPC();
+
+            addressSpin->setValue(address);
+
+            goToAddress(address);
+        }
+    );
+
+    // Ручное обновление памяти
     QObject::connect(
         refreshMemoryButton,
         &QPushButton::clicked,
         updateMemoryView
     );
 
-    QObject::connect(
-        addressSpin,
-        QOverload<int>::of(&QSpinBox::valueChanged),
-        updateMemoryView
-    );
 
-    QObject::connect(
-        countSpin,
-        QOverload<int>::of(&QSpinBox::valueChanged),
-        updateMemoryView
-    );
-
-    // ================= START =================
+    // ========================================
+    // ЗАПУСК ГРАФИЧЕСКОГО ИНТЕРФЕЙСА
+    // ========================================
 
     updateCPUView();
 
     window.setCentralWidget(centralWidget);
+
     window.statusBar()->showMessage("Ready");
+
     window.show();
+
+    goToAddress(2048);
 
     return QApplication::exec();
 }
