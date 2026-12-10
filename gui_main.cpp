@@ -87,7 +87,7 @@ public:
         return 65536;
     }
 
-    // Два столбца: адрес и значение
+    // Адрес и два представления одного 16-битного слова
     int columnCount(
         const QModelIndex& parent = QModelIndex()
     ) const override
@@ -96,7 +96,7 @@ public:
             return 0;
         }
 
-        return 2;
+        return 3;
     }
 
     // Получение данных непосредственно из памяти CPU
@@ -128,6 +128,9 @@ public:
 
             if (index.column() == 1) {
                 return QString::number(cpu.readWord(address));
+            }
+            if (index.column() == 2) {
+                return QString::number(static_cast<int16_t>(cpu.readWord(address)));
             }
         }
 
@@ -170,6 +173,9 @@ public:
             if (section == 1) {
                 return "Value";
             }
+            if (section == 2) {
+                return "Signed";
+            }
         }
 
         return QVariant();
@@ -180,7 +186,7 @@ public:
     {
         emit dataChanged(
             index(0, 0),
-            index(65535, 1)
+            index(65535, 2)
         );
     }
 };

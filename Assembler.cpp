@@ -151,10 +151,9 @@ std::vector<AssembledWord> Assembler::assemble(
             std::string operand;
             stream >> operand;
 
-            unsigned long number =
-                std::stoul(operand, nullptr, 0);
+            long long number = std::stoll(operand, nullptr, 0);
 
-            if (number > 0xFFFF) {
+            if (number < -32768 || number > 0xFFFF) {
                 throw std::out_of_range("WORD value out of range");
             }
 

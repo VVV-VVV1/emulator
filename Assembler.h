@@ -22,7 +22,7 @@ public:
     uint16_t assembleInstruction(
         const std::string& instruction
     ) const;
-    
+
     std::vector<AssembledWord> assemble(
         const std::vector<std::string>& instructions
     ) const;
