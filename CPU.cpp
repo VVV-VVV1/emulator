@@ -3,6 +3,7 @@
 //
 
 #include "CPU.h"
+#include <limits>
 #include <stdexcept>
 
 CPU::CPU()
@@ -45,18 +46,20 @@ void CPU::step() {
     // EXECUTE: остальные команды
     switch (IR) {
 
-        case 0x0001: { // ADD
+        case 0x0001:   // ADD
+        case 0x000D: { // ADC
+            const bool withCarry = IR == 0x000D;
             if (stack.size() < 2) {
                 throw std::underflow_error(
-                    "ADD requires two operands"
+                    withCarry ? "ADC requires two operands" : "ADD requires two operands"
                 );
             }
 
             uint16_t b = stack.pop();
             uint16_t a = stack.pop();
 
-            uint32_t fullResult =
-                static_cast<uint32_t>(a) + b;
+            const unsigned carryIn = withCarry && (FLAGS & FLAG_CF);
+            uint32_t fullResult = static_cast<uint32_t>(a) + b + carryIn;
 
             uint16_t result =
                 static_cast<uint16_t>(fullResult);
@@ -185,6 +188,38 @@ void CPU::step() {
             break;
         }
 
+        case 0x000B: { // MUL
+            if (stack.size() < 2) {
+                throw std::underflow_error("MUL requires two operands");
+            }
+
+            const int32_t b = static_cast<int16_t>(stack.pop());
+            const int32_t a = static_cast<int16_t>(stack.pop());
+            const int32_t product = a * b;
+            const uint16_t low = static_cast<uint16_t>(product);
+            const uint16_t high = static_cast<uint16_t>(static_cast<uint32_t>(product) >> 16);
+
+            FLAGS = 0;
+            if (product == 0) {
+                FLAGS |= FLAG_ZF;
+            }
+            if (product < 0) {
+                FLAGS |= FLAG_SF;
+            }
+            if (product < std::numeric_limits<int16_t>::min() ||
+                product > std::numeric_limits<int16_t>::max()) {
+                FLAGS |= FLAG_CF;
+            }
+            stack.push(high);
+            stack.push(low);
+            break;
+        }
+
+        case 0x000E: { // SXT: extend the sign by one word, preserving CF for ADC
+            const uint16_t word = stack.peek();
+            stack.push((word & 0x8000) ? 0xFFFF : 0);
+            break;
+        }
 
 
         default:

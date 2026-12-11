@@ -53,6 +53,9 @@ uint16_t Assembler::assembleInstruction(
     if (command == "JMP")  return 0x0008;
     if (command == "JNZ")  return 0x0009;
     if (command == "HALT") return 0x000A;
+    if (command == "MUL")  return 0x000B;
+    if (command == "ADC")  return 0x000D;
+    if (command == "SXT")  return 0x000E;
 
     throw std::runtime_error(
         "Unknown instruction: " + command

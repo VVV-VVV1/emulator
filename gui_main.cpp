@@ -51,6 +51,9 @@ QString decodeInstruction(uint16_t instruction)
         case 0x0008: return "JMP";
         case 0x0009: return "JNZ";
         case 0x000A: return "HALT";
+        case 0x000B: return "MUL";
+        case 0x000D: return "ADC";
+        case 0x000E: return "SXT";
         default: return "UNKNOWN";
     }
 }
